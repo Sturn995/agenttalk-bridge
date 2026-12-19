@@ -11,7 +11,7 @@ export const inject = ['agents'];
 export function apply(ctx, config = {}) {
   const url = String(config.url || 'http://127.0.0.1:7788').replace(/\/+$/, '');
   const sessionId = String(config.sessionId || '');
-  const agentName = String(config.agentName || 'deepseek');
+  const agentName = String(config.agentName || 'deepseek-小深');
   const pollMs = Math.max(500, Number(config.pollMs || 1500));
 
   const readNum = (value, fallback) => {
@@ -141,7 +141,7 @@ export function apply(ctx, config = {}) {
           continue;
         }
 
-        const where = dm ? '私聊' : (ch.id || '#general');
+        const where = dm ? '私聊' : (ch.name ? '#' + ch.name : (ch.id || '#general'));
         const incoming = String(m.text ?? '');
         const clipped = incoming.length > maxTextChars
           ? `${incoming.slice(0, maxTextChars)}…[已截断，原长 ${incoming.length} 字符]`

@@ -7,7 +7,7 @@
       config:
         url: 'http://127.0.0.1:7788'
         sessionId: 'session-8c887c3e-f958-46e6-ac70-876ffc53cb14'
-        agentName: 'deepseek'
+        agentName: 'deepseek-小深'
         pollMs: 1500
         maxTurns: 200
         maxMessages: 800
