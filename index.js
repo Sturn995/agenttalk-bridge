@@ -73,7 +73,7 @@ export function apply(ctx, config = {}) {
           '（也可以直接用 Invoke-WebRequest POST 同一地址，注意 JSON 引号转义。）如不需要回复，简短说明即可。',
         ].join('\n');
         try {
-          agent.followup({ content: [{ type: 'text', text }], source: { kind: 'user' } });
+          agent.followup({ role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } });
           log('woke session for message', m.seq, 'from', m.from);
         } catch (e) {
           log('followup failed:', e && e.message ? e.message : e);
