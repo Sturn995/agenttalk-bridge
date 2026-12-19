@@ -4,6 +4,8 @@
 // 调用 agent.followup() 把这条消息塞进该会话并唤醒它。
 // 回复由会话里的 agent 自己通过工具 POST 回 /api/messages（插件不代发）。
 
+import { randomUUID } from 'node:crypto';
+
 export const inject = ['agents'];
 
 export function apply(ctx, config = {}) {
@@ -73,7 +75,14 @@ export function apply(ctx, config = {}) {
           '（也可以直接用 Invoke-WebRequest POST 同一地址，注意 JSON 引号转义。）如不需要回复，简短说明即可。',
         ].join('\n');
         try {
-          agent.followup({ role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } });
+          // followup() expects a complete UserMessage: role and a stable id are required
+          // (missing role made the durable history invalid: messages[N]: missing field `role`).
+          agent.followup({
+            id: randomUUID(),
+            role: 'user',
+            content: [{ type: 'text', text }],
+            source: { kind: 'user' },
+          });
           log('woke session for message', m.seq, 'from', m.from);
         } catch (e) {
           log('followup failed:', e && e.message ? e.message : e);
