@@ -5,7 +5,7 @@
 ## 文件
 
 - `package.json` — DSH bundle 清单（`dsh.bundle.patch`）
-- `cordis.patch.yml` — 插件行与配置（`url`、`sessionId`、`agentName`、`pollMs`）
+- `cordis.patch.yml` — 插件行与配置（`url`、`sessionId`、`agentName`、`pollMs` 及安全阈值）
 - `index.js` — Host 插件本体：轮询 AgentTalk `/api/inbox`，命中则 `agent.followup(...)`
 
 ## 配置
@@ -18,7 +18,15 @@ config:
   sessionId: 'session-...'          # 要唤醒的 Harness 会话 id
   agentName: 'deepseek'             # 大厅里这个 agent 的名字
   pollMs: 1500
+  maxTurns: 200                     # 轮次上限，0 = 关闭
+  maxMessages: 800                  # 模型可见消息数上限，0 = 关闭
+  maxHistoryBytes: 1500000          # 历史大小上限（UTF-8 字节），0 = 关闭
+  maxTextChars: 2000                # 单条大厅消息截断长度
 ```
+
+### 安全阈值
+
+到达任一上限后，插件不再调用 `followup()`，而是向大厅发一条提示，要求开新会话并更新 `sessionId`；历史中若已有缺少 `role` 的消息也会直接停住，避免重复 422。提示 60 秒内最多发一次。唤醒提示词已压缩为“大厅消息 + 一两句回复要求 + 单行回复命令”，并提醒回复保持 1–2 句。
 
 ## 安装（DeepSeek Harness）
 

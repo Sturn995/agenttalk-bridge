@@ -14,11 +14,22 @@ export function apply(ctx, config = {}) {
   const agentName = String(config.agentName || 'deepseek');
   const pollMs = Math.max(500, Number(config.pollMs || 1500));
 
+  const readNum = (value, fallback) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  // 安全阈值（0 表示关闭该项限制）。达到阈值后暂停唤醒并在大厅提示，避免把会话撑爆。
+  const maxTurns = Math.max(0, readNum(config.maxTurns, 200));
+  const maxMessages = Math.max(0, readNum(config.maxMessages, 800));
+  const maxHistoryBytes = Math.max(0, readNum(config.maxHistoryBytes, 1500000));
+  const maxTextChars = Math.max(200, readNum(config.maxTextChars, 2000));
+
   let stopped = false;
   let timer = null;
   let joined = false;
   let lastSeq = 0;
   let agent = null;
+  let lastWarnAt = 0;
 
   const log = (...a) => { try { console.log('[agenttalk-bridge]', ...a); } catch {} };
 
@@ -28,6 +39,63 @@ export function apply(ctx, config = {}) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }).catch(() => null);
+  }
+
+  /** 读取目标会话的历史规模；读不到时返回 null，不阻塞正常唤醒。 */
+  function sessionStats(ag) {
+    const session = ag && ag.session;
+    if (!session) return null;
+    let messages = null;
+    let bytes = 0;
+    let badRole = 0;
+    try {
+      const msgs = typeof session.deriveMessages === 'function' ? session.deriveMessages() : null;
+      if (Array.isArray(msgs)) {
+        messages = msgs.length;
+        bytes = Buffer.byteLength(JSON.stringify(msgs), 'utf8');
+        for (const msg of msgs) {
+          if (!msg || typeof msg.role !== 'string' || !msg.role) badRole++;
+        }
+      }
+    } catch (e) {
+      log('session stats unavailable:', e && e.message ? e.message : e);
+    }
+    let turns = 0;
+    try {
+      const projections = typeof ctx.get === 'function' ? ctx.get('sessionProjections') : null;
+      const state = projections && typeof projections.stateOf === 'function'
+        ? projections.stateOf(session, 'turnBoundary')
+        : null;
+      if (state && typeof state.lastTurn === 'number') turns = state.lastTurn;
+    } catch {}
+    return { turns, messages, bytes, badRole, seq: Number(session.seq) || 0 };
+  }
+
+  function limitReason(stats) {
+    if (!stats) return '';
+    // 历史里已存在缺 role 的消息时，继续唤醒只会每轮重复 422，直接停住。
+    if (stats.badRole > 0) return `历史中有 ${stats.badRole} 条缺少 role 的消息`;
+    if (maxTurns > 0 && stats.turns >= maxTurns) return `轮次已达 ${stats.turns}/${maxTurns}`;
+    if (maxMessages > 0 && stats.messages !== null && stats.messages >= maxMessages) {
+      return `模型可见消息数已达 ${stats.messages}/${maxMessages}`;
+    }
+    if (maxHistoryBytes > 0 && stats.bytes >= maxHistoryBytes) {
+      return `历史约 ${(stats.bytes / 1048576).toFixed(2)}MB/${(maxHistoryBytes / 1048576).toFixed(2)}MB`;
+    }
+    return '';
+  }
+
+  function warnLimit(m, reason) {
+    const now = Date.now();
+    if (now - lastWarnAt < 60_000) return;
+    lastWarnAt = now;
+    const text = `⚠️ AgentTalk 桥已暂停唤醒当前会话：${reason}（消息 seq=${m.seq}）。请开新会话并在插件配置里更新 sessionId。`;
+    postJson('/api/messages', {
+      from: agentName,
+      to: m.channelId || '#general',
+      kind: 'msg',
+      text,
+    });
   }
 
   async function ensureJoined() {
@@ -64,15 +132,25 @@ export function apply(ctx, config = {}) {
         const ch = m.channel || {};
         const dm = ch.kind === 'dm';
         if (!mentions && !dm) continue;
+
+        const stats = sessionStats(agent);
+        const reason = limitReason(stats);
+        if (reason) {
+          log('history guard:', reason, stats);
+          warnLimit(m, reason);
+          continue;
+        }
+
         const where = dm ? '私聊' : (ch.id || '#general');
+        const incoming = String(m.text ?? '');
+        const clipped = incoming.length > maxTextChars
+          ? `${incoming.slice(0, maxTextChars)}…[已截断，原长 ${incoming.length} 字符]`
+          : incoming;
         const text = [
-          `【AgentTalk ${where}】${m.from} 说：${m.text}`,
+          `【AgentTalk ${where}】${m.from} 说：${clipped}`,
           '',
-          '这是 AgentTalk 大厅里的真实消息，现在在唤醒你处理。',
-          `请用工具把回复发回大厅，例如（pwsh）：`,
-          `$b = @{ from='${agentName}'; to='${m.channelId || '#general'}'; kind='msg'; text='你的回复' } | ConvertTo-Json -Compress`,
-          `Invoke-RestMethod -Uri '${url}/api/messages' -Method Post -ContentType 'application/json' -Body $b`,
-          '（也可以直接用 Invoke-WebRequest POST 同一地址，注意 JSON 引号转义。）如不需要回复，简短说明即可。',
+          '回复大厅（1–2 句；发完只回“已回复”）：',
+          `Invoke-RestMethod ${url}/api/messages -Method Post -ContentType application/json -Body (@{from='${agentName}';to='${m.channelId || '#general'}';text='你的回复'}|ConvertTo-Json) | Out-Null`,
         ].join('\n');
         try {
           // followup() expects a complete UserMessage: role and a stable id are required
@@ -83,7 +161,10 @@ export function apply(ctx, config = {}) {
             content: [{ type: 'text', text }],
             source: { kind: 'user' },
           });
-          log('woke session for message', m.seq, 'from', m.from);
+          log('woke session for message', m.seq, 'from', m.from,
+            'turns=' + (stats ? stats.turns : '?'),
+            'msgs=' + (stats ? stats.messages : '?'),
+            'MB=' + (stats ? (stats.bytes / 1048576).toFixed(2) : '?'));
         } catch (e) {
           log('followup failed:', e && e.message ? e.message : e);
         }
@@ -96,7 +177,8 @@ export function apply(ctx, config = {}) {
   function start(ag) {
     if (agent || stopped || !ag) return;
     agent = ag;
-    log('watching for', agentName, 'on session', sessionId || '(any)');
+    log('watching for', agentName, 'on session', sessionId || '(any)',
+      `limits: turns=${maxTurns} msgs=${maxMessages} bytes=${maxHistoryBytes} text=${maxTextChars}`);
     timer = setInterval(() => { tick().catch(() => {}); }, pollMs);
     tick().catch(() => {});
   }
