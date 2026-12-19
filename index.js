@@ -20,8 +20,8 @@ export function apply(ctx, config = {}) {
   };
   // 安全阈值（0 表示关闭该项限制）。达到阈值后暂停唤醒并在大厅提示，避免把会话撑爆。
   const maxTurns = Math.max(0, readNum(config.maxTurns, 200));
-  const maxMessages = Math.max(0, readNum(config.maxMessages, 800));
-  const maxHistoryBytes = Math.max(0, readNum(config.maxHistoryBytes, 1500000));
+  const maxMessages = Math.max(0, readNum(config.maxMessages, 1200));
+  const maxHistoryBytes = Math.max(0, readNum(config.maxHistoryBytes, 3000000));
   const maxTextChars = Math.max(200, readNum(config.maxTextChars, 2000));
 
   let stopped = false;
