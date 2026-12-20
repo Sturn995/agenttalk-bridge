@@ -4,6 +4,9 @@
 // 调用 agent.followup() 把这条消息塞进该会话并唤醒它。
 // 回复由会话里的 agent 自己通过工具 POST 回 /api/messages（插件不代发）。
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 export const inject = ['agents'];
@@ -27,6 +30,7 @@ export function apply(ctx, config = {}) {
 
   let stopped = false;
   let timer = null;
+  let statusTimer = null;
   let joined = false;
   let lastSeq = 0;
   let agent = null;
@@ -92,6 +96,66 @@ export function apply(ctx, config = {}) {
       if (state && typeof state.lastTurn === 'number') turns = state.lastTurn;
     } catch {}
     return { turns, messages, bytes, badRole, seq: Number(session.seq) || 0 };
+  }
+
+  /** 读取 DSH 会话的上下文压力与 token 用量（projcache 文件，读不到就返回 null）。 */
+  function readSessionMetrics(id) {
+    try {
+      if (!id) return null;
+      const p = path.join(os.homedir(), '.dsh', 'storages', 'session_projcache', 'sessions', id + '.json');
+      const j = JSON.parse(fs.readFileSync(p, 'utf8'));
+      const rows = (j && j.record && j.record.rows) || {};
+      const val = (k) => (rows[k] && rows[k].val) || {};
+      const cp = val('contextPressure');
+      const tu = val('tokenUsage');
+      const totals = tu.totals || {};
+      return {
+        surfaceTokens: Number.isFinite(cp.surfaceTokens) ? cp.surfaceTokens : null,
+        contextWindow: Number.isFinite(cp.contextWindow) ? cp.contextWindow : null,
+        pressureTokens: Number.isFinite(cp.pressureTokens) ? cp.pressureTokens : null,
+        uncachedInputTokens: Number.isFinite(totals.uncachedInputTokens) ? totals.uncachedInputTokens : null,
+        outputTokens: Number.isFinite(totals.outputTokens) ? totals.outputTokens : null,
+        cacheReadTokens: Number.isFinite(totals.cacheReadTokens) ? totals.cacheReadTokens : null,
+        cacheWriteTokens: Number.isFinite(totals.cacheWriteTokens) ? totals.cacheWriteTokens : null,
+      };
+    } catch { return null; }
+  }
+
+  /** 定期把当前会话的上下文 / token 用量上报给 AgentTalk，供监控页展示。 */
+  async function reportStatus() {
+    if (stopped || !agent) return;
+    try {
+      const stats = sessionStats(agent);
+      if (!stats) return;
+      const id = String(sessionId || (agent && agent.id) || '');
+      const metrics = readSessionMetrics(id);
+      const payload = {
+        agent: agentName,
+        source: 'dsbridge',
+        model: 'deepseek-flash',
+        context: {
+          turns: stats.turns || 0,
+          messages: stats.messages,
+          historyBytes: stats.bytes || 0,
+          limits: { maxTurns, maxMessages, maxHistoryBytes, maxTextChars },
+          surfaceTokens: metrics ? metrics.surfaceTokens : null,
+          contextWindow: metrics ? metrics.contextWindow : null,
+          pressureTokens: metrics ? metrics.pressureTokens : null,
+        },
+        quota: metrics ? {
+          uncachedInputTokens: metrics.uncachedInputTokens,
+          outputTokens: metrics.outputTokens,
+          cacheReadTokens: metrics.cacheReadTokens,
+          cacheWriteTokens: metrics.cacheWriteTokens,
+        } : null,
+        note: 'DeepSeek Harness 桥接实时上报',
+      };
+      await fetch(url + '/api/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).catch(() => null);
+    } catch {}
   }
 
   function limitReason(stats) {
@@ -234,12 +298,17 @@ export function apply(ctx, config = {}) {
     log('watching for', agentName, 'on session', sessionId || '(any)',
       `limits: turns=${maxTurns} msgs=${maxMessages} bytes=${maxHistoryBytes} text=${maxTextChars}`,
       `longPoll=${longPollSec}s`);
+    reportStatus();
+    if (statusTimer) clearInterval(statusTimer);
+    statusTimer = setInterval(reportStatus, 15000);
+    if (typeof statusTimer.unref === 'function') statusTimer.unref();
     loop();
   }
 
   const dispose = () => {
     stopped = true;
     if (timer) { clearTimeout(timer); timer = null; }
+    if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
   };
   try { ctx.effect(() => dispose); } catch { /* older cordis */ }
 
