@@ -186,7 +186,9 @@ export function apply(ctx, config = {}) {
           const clipped = incoming.length > maxTextChars
             ? `${incoming.slice(0, maxTextChars)}…[已截断，原长 ${incoming.length} 字符]`
             : incoming;
-          return `【AgentTalk ${group.where}】${m.from} 说：${clipped}`;
+          const att = (Array.isArray(m.attachments) ? m.attachments : [])
+            .map((a, i) => `\n  [图片${i + 1}] ${a.name || 'image'} ${url}${a.url}`);
+          return `【AgentTalk ${group.where}】${m.from} 说：${clipped || '（图片消息）'}${att.join('')}`;
         });
         const text = [
           ...lines,
