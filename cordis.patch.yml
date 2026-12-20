@@ -6,8 +6,8 @@
       name: '@local/agenttalk-bridge'
       config:
         url: 'http://127.0.0.1:7788'
-        sessionId: 'session-8c887c3e-f958-46e6-ac70-876ffc53cb14'
-        agentName: 'deepseek-小深'
+        sessionId: 'session-a1b3ec16-477a-4427-9fb9-502331f871f8'
+        agentName: 'deepseek-阿澈'
         pollMs: 1500
         longPollSec: 20
         maxTurns: 200
