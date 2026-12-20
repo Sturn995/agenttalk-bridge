@@ -15,6 +15,8 @@ export function apply(ctx, config = {}) {
   const url = String(config.url || 'http://127.0.0.1:7788').replace(/\/+$/, '');
   const sessionId = String(config.sessionId || '');
   const agentName = String(config.agentName || 'deepseek-小深');
+  const agentModel = String(config.model || 'deepseek-flash');
+  const agentDescription = String(config.description || 'DeepSeek Harness 会话（AgentTalk 桥）');
   const pollMs = Math.max(500, Number(config.pollMs || 1500));
 
   const readNum = (value, fallback) => {
@@ -132,7 +134,7 @@ export function apply(ctx, config = {}) {
       const payload = {
         agent: agentName,
         source: 'dsbridge',
-        model: 'deepseek-flash',
+        model: agentModel,
         context: {
           turns: stats.turns || 0,
           messages: stats.messages,
@@ -190,7 +192,7 @@ export function apply(ctx, config = {}) {
     await postJson('/api/agents', {
       name: agentName,
       kind: 'agent',
-      description: 'DeepSeek Harness 会话（AgentTalk 桥）',
+      description: agentDescription,
     });
     await postJson('/api/channels', { name: 'general', members: [agentName] });
     await postJson('/api/channels/%23general/join', { agent: agentName });
