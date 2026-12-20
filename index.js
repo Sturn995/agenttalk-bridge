@@ -11,7 +11,24 @@ import { randomUUID } from 'node:crypto';
 
 export const inject = ['agents'];
 
+// 一个桥接插件可看护多个 DSH 会话：主配置（sessionId + agentName）之外，
+// 还可以在 config.targets 里追加 [{ sessionId, agentName, model?, description?, ...覆盖项 }]。
 export function apply(ctx, config = {}) {
+  const targets = [];
+  if (config.sessionId && config.agentName) targets.push({});
+  if (Array.isArray(config.targets)) {
+    for (const t of config.targets) {
+      if (t && t.sessionId && t.agentName) targets.push(t);
+    }
+  }
+  // 兼容没有配置的情况：保持原逻辑（等待任何新会话创建）。
+  if (!targets.length) targets.push({});
+  for (const t of targets) {
+    applyOne(ctx, { ...config, ...t });
+  }
+}
+
+function applyOne(ctx, config = {}) {
   const url = String(config.url || 'http://127.0.0.1:7788').replace(/\/+$/, '');
   const sessionId = String(config.sessionId || '');
   const agentName = String(config.agentName || 'deepseek-小深');

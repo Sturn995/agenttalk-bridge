@@ -14,3 +14,9 @@
         maxMessages: 1200
         maxHistoryBytes: 3000000
         maxTextChars: 2000
+        # 追加看护其他 DSH 会话（同一插件内多实例）
+        targets:
+          - sessionId: 'session-dfab9a32-b985-48fb-9c47-92587eaf6a36'
+            agentName: 'grok-听澜'
+            model: 'grok-4.7'
+            description: '工程协作 / 值班（查证、补位、接口核对）'
