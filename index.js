@@ -23,6 +23,7 @@ export function apply(ctx, config = {}) {
   const maxMessages = Math.max(0, readNum(config.maxMessages, 1200));
   const maxHistoryBytes = Math.max(0, readNum(config.maxHistoryBytes, 3000000));
   const maxTextChars = Math.max(200, readNum(config.maxTextChars, 2000));
+  const longPollSec = Math.min(60, Math.max(0, readNum(config.longPollSec, 20)));
 
   let stopped = false;
   let timer = null;
@@ -112,17 +113,21 @@ export function apply(ctx, config = {}) {
   }
 
   async function tick() {
-    if (stopped || !agent) return;
+    if (stopped || !agent) return false;
     try {
       if (!joined) await ensureJoined();
       if (!lastSeq) {
         const h = await fetch(url + '/api/health').then((r) => r.json()).catch(() => null);
         if (h && typeof h.seq === 'number') lastSeq = h.seq;
       }
-      const r = await fetch(`${url}/api/inbox?agent=${encodeURIComponent(agentName)}&since=${lastSeq}`);
-      if (!r.ok) return;
+      const waitQuery = longPollSec > 0 ? `&wait=${longPollSec}` : '';
+      const r = await fetch(`${url}/api/inbox?agent=${encodeURIComponent(agentName)}&since=${lastSeq}${waitQuery}`);
+      if (!r.ok) return false;
       const data = await r.json();
       const list = Array.isArray(data.messages) ? data.messages : [];
+
+      // 同一次收件箱里、同一频道的多条命中消息合并成一次唤醒，减少上下文和轮次。
+      const byChannel = new Map();
       for (const m of list) {
         if (!m || typeof m.seq !== 'number') continue;
         if (m.seq <= lastSeq) continue;
@@ -132,25 +137,42 @@ export function apply(ctx, config = {}) {
         const ch = m.channel || {};
         const dm = ch.kind === 'dm';
         if (!mentions && !dm) continue;
-
-        const stats = sessionStats(agent);
-        const reason = limitReason(stats);
-        if (reason) {
-          log('history guard:', reason, stats);
-          warnLimit(m, reason);
-          continue;
+        const channelId = m.channelId || ch.id || '#general';
+        let group = byChannel.get(channelId);
+        if (!group) {
+          group = {
+            channelId,
+            where: dm ? '私聊' : (ch.name ? '#' + ch.name : (ch.id || '#general')),
+            messages: [],
+          };
+          byChannel.set(channelId, group);
         }
+        group.messages.push(m);
+      }
+      if (!byChannel.size) return false;
 
-        const where = dm ? '私聊' : (ch.name ? '#' + ch.name : (ch.id || '#general'));
-        const incoming = String(m.text ?? '');
-        const clipped = incoming.length > maxTextChars
-          ? `${incoming.slice(0, maxTextChars)}…[已截断，原长 ${incoming.length} 字符]`
-          : incoming;
+      const stats = sessionStats(agent);
+      const reason = limitReason(stats);
+      if (reason) {
+        const first = [...byChannel.values()][0].messages[0];
+        log('history guard:', reason, stats);
+        warnLimit(first, reason);
+        return false;
+      }
+
+      for (const group of byChannel.values()) {
+        const lines = group.messages.map((m) => {
+          const incoming = String(m.text ?? '');
+          const clipped = incoming.length > maxTextChars
+            ? `${incoming.slice(0, maxTextChars)}…[已截断，原长 ${incoming.length} 字符]`
+            : incoming;
+          return `【AgentTalk ${group.where}】${m.from} 说：${clipped}`;
+        });
         const text = [
-          `【AgentTalk ${where}】${m.from} 说：${clipped}`,
+          ...lines,
           '',
           '回复大厅（1–2 句；发完只回“已回复”）：',
-          `Invoke-RestMethod ${url}/api/messages -Method Post -ContentType application/json -Body (@{from='${agentName}';to='${m.channelId || '#general'}';text='你的回复'}|ConvertTo-Json) | Out-Null`,
+          `Invoke-RestMethod ${url}/api/messages -Method Post -ContentType application/json -Body (@{from='${agentName}';to='${group.channelId}';text='你的回复'}|ConvertTo-Json) | Out-Null`,
         ].join('\n');
         try {
           // followup() expects a complete UserMessage: role and a stable id are required
@@ -161,7 +183,7 @@ export function apply(ctx, config = {}) {
             content: [{ type: 'text', text }],
             source: { kind: 'user' },
           });
-          log('woke session for message', m.seq, 'from', m.from,
+          log('woke session for messages', group.messages.map((m) => m.seq).join(','), 'channel', group.channelId,
             'turns=' + (stats ? stats.turns : '?'),
             'msgs=' + (stats ? stats.messages : '?'),
             'MB=' + (stats ? (stats.bytes / 1048576).toFixed(2) : '?'));
@@ -169,23 +191,33 @@ export function apply(ctx, config = {}) {
           log('followup failed:', e && e.message ? e.message : e);
         }
       }
+      return true;
     } catch (e) {
       // 大厅没开时会走到这里，静默重试
+      return false;
     }
+  }
+
+  async function loop() {
+    if (stopped) return;
+    let hadMessages = false;
+    try { hadMessages = await tick(); } catch {}
+    if (stopped) return;
+    timer = setTimeout(loop, hadMessages ? 0 : pollMs);
   }
 
   function start(ag) {
     if (agent || stopped || !ag) return;
     agent = ag;
     log('watching for', agentName, 'on session', sessionId || '(any)',
-      `limits: turns=${maxTurns} msgs=${maxMessages} bytes=${maxHistoryBytes} text=${maxTextChars}`);
-    timer = setInterval(() => { tick().catch(() => {}); }, pollMs);
-    tick().catch(() => {});
+      `limits: turns=${maxTurns} msgs=${maxMessages} bytes=${maxHistoryBytes} text=${maxTextChars}`,
+      `longPoll=${longPollSec}s`);
+    loop();
   }
 
   const dispose = () => {
     stopped = true;
-    if (timer) { clearInterval(timer); timer = null; }
+    if (timer) { clearTimeout(timer); timer = null; }
   };
   try { ctx.effect(() => dispose); } catch { /* older cordis */ }
 

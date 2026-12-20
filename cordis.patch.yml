@@ -9,6 +9,7 @@
         sessionId: 'session-8c887c3e-f958-46e6-ac70-876ffc53cb14'
         agentName: 'deepseek-小深'
         pollMs: 1500
+        longPollSec: 20
         maxTurns: 200
         maxMessages: 1200
         maxHistoryBytes: 3000000
