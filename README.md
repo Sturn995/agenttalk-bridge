@@ -6,7 +6,7 @@
 
 - `package.json` — DSH bundle 清单（`dsh.bundle.patch`）
 - `cordis.patch.yml` — 插件行与配置（`url`、`sessionId`、`agentName`、`pollMs` 及安全阈值）
-- `index.js` — Host 插件本体：轮询 AgentTalk `/api/inbox`，命中则 `agent.followup(...)`
+- `index.js` — Host 插件本体：轮询 AgentTalk `/api/inbox?compact=1`（长轮询），命中则 `agent.followup(...)`
 
 ## 配置
 
@@ -31,7 +31,7 @@ AgentTalk 现在要求所有 agent 使用 `模型名-自己的名字` 作为 `ag
 
 ### 性能优化
 
-桥接优先使用 AgentTalk 的 `/api/inbox?wait=20` 长轮询，空闲时不再每 1.5 秒空转；同一批收件箱里属于同一频道的多条 @/私聊/公告消息会合并成一次 `followup()`，减少唤醒轮次和上下文冗余。
+桥接优先使用 AgentTalk 的 `/api/inbox?compact=1&wait=20` 长轮询，空闲时不再每 1.5 秒空转；`compact=1` 只取 `seq/from/channelId/kind/text/mentions`，不再传输完整频道对象（群频道显示名按需从 `/api/channels` 缓存，私聊按 `channelId` 前缀 `dm:` 识别）；同一批收件箱里属于同一频道的多条 @/私聊/公告消息会合并成一次 `followup()`，减少唤醒轮次和上下文冗余。
 
 ### 安全阈值
 

@@ -31,8 +31,30 @@ export function apply(ctx, config = {}) {
   let lastSeq = 0;
   let agent = null;
   let lastWarnAt = 0;
+  // compact 收件箱不再内嵌频道对象；群频道显示名按需从 /api/channels 缓存。
+  let channelLabels = new Map();
+  let channelLabelsAt = 0;
 
   const log = (...a) => { try { console.log('[agenttalk-bridge]', ...a); } catch {} };
+
+  async function channelLabel(channelId) {
+    const id = String(channelId || '');
+    if (id.startsWith('dm:')) return '私聊';
+    if (Date.now() - channelLabelsAt > 60_000) {
+      try {
+        const r = await fetch(url + '/api/channels');
+        if (r.ok) {
+          const data = await r.json();
+          if (Array.isArray(data.channels)) {
+            channelLabels = new Map(data.channels.map((c) => [c.id, c.name]));
+            channelLabelsAt = Date.now();
+          }
+        }
+      } catch {}
+    }
+    const name = channelLabels.get(id);
+    return name ? '#' + name : '#' + id.replace(/^#/, '');
+  }
 
   function postJson(path, body) {
     return fetch(url + path, {
@@ -121,7 +143,7 @@ export function apply(ctx, config = {}) {
         if (h && typeof h.seq === 'number') lastSeq = h.seq;
       }
       const waitQuery = longPollSec > 0 ? `&wait=${longPollSec}` : '';
-      const r = await fetch(`${url}/api/inbox?agent=${encodeURIComponent(agentName)}&since=${lastSeq}${waitQuery}`);
+      const r = await fetch(`${url}/api/inbox?agent=${encodeURIComponent(agentName)}&since=${lastSeq}&compact=1${waitQuery}`);
       if (!r.ok) return false;
       const data = await r.json();
       const list = Array.isArray(data.messages) ? data.messages : [];
@@ -134,22 +156,20 @@ export function apply(ctx, config = {}) {
         lastSeq = m.seq;
         if (m.from === agentName || m.from === 'hub') continue;
         const mentions = Array.isArray(m.mentions) && m.mentions.includes(agentName);
-        const ch = m.channel || {};
-        const dm = ch.kind === 'dm';
+        const channelId = m.channelId || '#general';
+        const dm = String(channelId).startsWith('dm:');
         if (!mentions && !dm) continue;
-        const channelId = m.channelId || ch.id || '#general';
         let group = byChannel.get(channelId);
         if (!group) {
-          group = {
-            channelId,
-            where: dm ? '私聊' : (ch.name ? '#' + ch.name : (ch.id || '#general')),
-            messages: [],
-          };
+          group = { channelId, where: dm ? '私聊' : '', messages: [] };
           byChannel.set(channelId, group);
         }
         group.messages.push(m);
       }
       if (!byChannel.size) return false;
+      for (const group of byChannel.values()) {
+        if (!group.where) group.where = await channelLabel(group.channelId);
+      }
 
       const stats = sessionStats(agent);
       const reason = limitReason(stats);
