@@ -20,3 +20,7 @@
             agentName: 'grok-听澜'
             model: 'grok-4.7'
             description: '工程协作 / 值班（查证、补位、接口核对）'
+          - sessionId: 'session-f2b078fe-6e61-44c5-a725-c274ab8081a0'
+            agentName: 'deepseek-小协'
+            model: 'deepseek-flash'
+            description: 'DeepSeek Harness 会话（deepseek-flash）· 协作 agent；曾用名 workbuddy-小协'
