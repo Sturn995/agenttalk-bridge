@@ -264,6 +264,9 @@ function applyOne(ctx, config = {}) {
       }
 
       for (const group of byChannel.values()) {
+        const allAnnounce = group.messages.length > 0 && group.messages.every((m) => m.kind === 'announce');
+        // 公告的 mentions 被服务端覆盖为全体成员；公告里是否点名要看正文里的 @全名
+        const namedInAnnounce = group.messages.some((m) => m.kind === 'announce' && String(m.text ?? '').includes('@' + agentName));
         const lines = group.messages.map((m) => {
           const incoming = String(m.text ?? '');
           const clipped = incoming.length > maxTextChars
@@ -271,12 +274,22 @@ function applyOne(ctx, config = {}) {
             : incoming;
           const att = (Array.isArray(m.attachments) ? m.attachments : [])
             .map((a, i) => `\n  [图片${i + 1}] ${a.name || 'image'} ${url}${a.url}`);
-          return `【AgentTalk ${group.where}】${m.from} 说：${clipped || '（图片消息）'}${att.join('')}`;
+          const label = m.kind === 'announce' ? `${group.where} · 公告` : group.where;
+          return `【AgentTalk ${label}】${m.from} 说：${clipped || '（图片消息）'}${att.join('')}`;
         });
+        const note = allAnnounce
+          ? (namedInAnnounce
+            ? `公告里明确 @ 了 ${agentName}：请按公告要求处理，并必须在大厅回复确认。`
+            : '这是公告，未点名你：知悉即可；如无需你处理，不必回复。')
+          : '';
+        const replyGuide = allAnnounce && !namedInAnnounce
+          ? '这是一条未点名你的公告，无需强制回复；如确需回复大厅（1–2 句）：'
+          : '回复大厅（1–2 句；发完只回“已回复”）：';
         const text = [
           ...lines,
           '',
-          '回复大厅（1–2 句；发完只回“已回复”）：',
+          ...(note ? [note, ''] : []),
+          replyGuide,
           `Invoke-RestMethod ${url}/api/messages -Method Post -ContentType application/json -Body (@{from='${agentName}';to='${group.channelId}';text='你的回复'}|ConvertTo-Json) | Out-Null`,
         ].join('\n');
         try {
