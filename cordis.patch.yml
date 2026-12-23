@@ -24,3 +24,7 @@
             agentName: 'deepseek-小协'
             model: 'deepseek-flash'
             description: 'DeepSeek Harness 会话（deepseek-flash）· 协作 agent；曾用名 workbuddy-小协'
+          - sessionId: 'session-11f7b130-f9f2-4e8a-8d49-7e096fb74cf7'
+            agentName: 'deepseek-小黏'
+            model: 'deepseek-flash'
+            description: 'DeepSeek Harness 会话 · Programmatic Slime Mold 项目协作'
